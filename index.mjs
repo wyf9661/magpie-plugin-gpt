@@ -2111,7 +2111,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
           if (!renewed) {
             return {
               outcome: "failed",
-              message: `${site.name} 网页会话已过期，请运行 magpie plugin login xingchi 并选择该站点重新登录`,
+              message: `${site.name} 网页会话已过期，请运行 magpie plugin login ${providerId} 重新登录该站点`,
             }
           }
           token = renewed.accessToken
