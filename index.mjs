@@ -899,7 +899,7 @@ function itemText(item) {
 // 把 Responses 请求体改写成网关能接受的形式。
 function normalizeResponsesBody(text, {
   historyPacking = true, maxTurns, maxModelTurns, preserveMax = false, forceXhigh = false,
-  aggressive = false, userInputOnly = false,
+  aggressive = false, userInputOnly = false, repackQuantum,
 } = {}) {
   let body
   try {
@@ -955,7 +955,9 @@ function normalizeResponsesBody(text, {
   }
 
   if (historyPacking) {
-    body.input = packResponsesHistory(body.input, maxTurns, maxModelTurns, { aggressive, userInputOnly })
+    body.input = packResponsesHistory(body.input, maxTurns, maxModelTurns, {
+      aggressive, userInputOnly, quantum: repackQuantum,
+    })
   }
   return JSON.stringify(body)
 }
@@ -1774,6 +1776,10 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
     : options?.turnLimitPolicy === "passthrough" || options?.routeAwayLongSessions === false
       ? "passthrough"
       : "compact"
+  // 归档边界按 repackQuantum 对齐（默认 15，实际上限为预算的 1/4）。
+  const repackQuantum = Number.isSafeInteger(options?.repackQuantum) && options.repackQuantum > 0
+    ? Math.min(options.repackQuantum, 60)
+    : undefined
   // 工具能力探测只对账号池会变的星驰默认开启；其他站点直接按支持工具处理，
   // 避免刷新模型清单时向站点发出一批测试请求。可用 toolProbe 强制开关。
   const toolProbeEnabled = options?.toolProbe === true
@@ -2490,15 +2496,14 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
               const maxTurns = isTurnLimit(learnedTurns) ? learnedTurns : userTurnLimit?.max
               const learnedModelTurns = modelTurnLimits && modelScope
                 ? await turnLimits.get(modelScope) : undefined
-              const presetBudget = isTurnLimit(presetModelTurns) && presetModelTurns > 5
-                ? presetModelTurns - 5 : undefined
+              const presetBudget = isTurnLimit(presetModelTurns) ? presetModelTurns : undefined
               // 模型预算允许 0（全部收进归档）；已有的实时观察值优先，
               // 没有观察值时才用站点预设兜底。
               const learnedBudget = Number.isSafeInteger(learnedModelTurns) && learnedModelTurns >= 0
                 ? learnedModelTurns : undefined
               const maxModelTurns = learnedBudget !== undefined ? learnedBudget : presetBudget
               return {
-                historyPacking, maxTurns, maxModelTurns, preserveMax,
+                historyPacking, maxTurns, maxModelTurns, preserveMax, repackQuantum,
                 userInputOnly: userTurnLimit?.includeToolResults === false,
               }
             }

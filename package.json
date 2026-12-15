@@ -57,6 +57,7 @@
       "provisionKeys": false,
       "historyPacking": true,
       "presetTurnLimits": true,
+      "repackQuantum": 15,
       "routeAwayLongSessions": true,
       "preserveMax": true,
       "bufferChatflowsStream": true,
