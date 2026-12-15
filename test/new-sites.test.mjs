@@ -372,3 +372,126 @@ test("轻享AI 与 OpenMinds 不学习轮次也不压缩历史", async () => {
     })
   }
 })
+
+test("OpenMinds 用量卡片识别 Astra 余额并在用完后标记模型级额度满", async () => {
+  const { _internal } = await import("../index.mjs")
+  _internal.resetAstraQuotaState()
+  const auth = { type: "api", key: "openminds-astra-usage", panelToken: "openminds-astra-jwt", metadata: { site: "openminds" } }
+  await withFetch(async (url) => {
+    const target = new URL(String(url))
+    if (target.pathname === "/v1/usage") return Response.json({ code: "GROUP_DISABLED" }, { status: 403 })
+    if (target.pathname === "/api/v1/usage/dashboard/stats") {
+      return json({ total_actual_cost: 47.8, today_actual_cost: 22.27, today_requests: 194, today_tokens: 24055016 })
+    }
+    if (target.pathname === "/api/v1/user/profile") return json({ balance: 177.73 })
+    if (target.pathname === "/claim/api/status") {
+      return Response.json({
+        enabled: true, claimed_today: true, claimed_amount: 23.09, available: 0, target_usd: 200,
+        balance: 177.734,
+        astra: { enabled: true, mode: "balance", base_usd: 10, ratio: 0.3, earned: 34.11, used: 34.11, left: 0, today_used: 19.97 },
+      })
+    }
+    throw new Error(`Unexpected request: ${url}`)
+  }, async () => {
+    const plugin = await OpenMindsPlugin({})
+    const usage = await plugin.auth.usage(async () => auth)
+    expect(usage.error).toBeUndefined()
+    const astra = usage.windows.find(item => item.name === "Astra 余额")
+    expect(astra).toBeDefined()
+    expect(astra.used).toBe(100)
+    expect(astra.models).toEqual(["gpt-6-astra", "gpt-6.3-astra"])
+    expect(astra.resetsAt).toBe(nextBeijingMidnight())
+    expect(astra.display).toContain("剩余 $0.00")
+    expect(astra.display).toContain("$34.11")
+    expect(_internal.astraQuotaState().get(auth.key)?.left).toBe(0)
+  })
+  _internal.resetAstraQuotaState()
+})
+
+test("OpenMinds Astra 余额用完后当日不再路由，gpt-6.1-sol 仍可请求", async () => {
+  const { _internal } = await import("../index.mjs")
+  _internal.resetAstraQuotaState()
+  const auth = { type: "api", key: "openminds-astra-preflight", panelToken: "openminds-astra-preflight-jwt", metadata: { site: "openminds" } }
+  const responseModels = []
+  await withFetch(async (url, init) => {
+    const target = new URL(String(url))
+    if (target.pathname === "/v1/usage") return Response.json({ code: "GROUP_DISABLED" }, { status: 403 })
+    if (target.pathname === "/api/v1/usage/dashboard/stats") return json({})
+    if (target.pathname === "/api/v1/user/profile") return json({ balance: 100 })
+    if (target.pathname === "/claim/api/status") {
+      return Response.json({
+        enabled: true, claimed_today: true, available: 0, target_usd: 200,
+        astra: { enabled: true, earned: 34.11, used: 34.11, left: 0 },
+      })
+    }
+    if (target.pathname === "/v1/responses") {
+      const body = JSON.parse(init.body)
+      responseModels.push(body.model)
+      return Response.json({ output: [] })
+    }
+    throw new Error(`Unexpected request: ${url}`)
+  }, async () => {
+    const plugin = await OpenMindsPlugin({})
+    await plugin.auth.usage(async () => auth)
+    const client = await plugin.auth.loader(async () => auth)
+    const send = model => client.fetch(`${openminds.baseUrl}/responses`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model, input: [{ role: "user", content: "hello" }] }),
+    })
+    const blocked = await send("gpt-6-astra")
+    expect(blocked.status).toBe(429)
+    const blockedBody = await blocked.json()
+    expect(blockedBody.error.code).toBe("astra_daily_limit")
+    expect(blockedBody.error.message).toContain("gpt-6-astra")
+    expect(blockedBody.error.message).toMatch(/quota resets at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \(UTC\+0\)/)
+    expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0)
+    expect(responseModels).toEqual([])
+
+    const allowed = await send("gpt-6.1-sol")
+    expect(allowed.status).toBe(200)
+    expect(responseModels).toEqual(["gpt-6.1-sol"])
+  })
+  _internal.resetAstraQuotaState()
+})
+
+test("OpenMinds 上游 403 astra_daily_limit 改写成模型级 429 并记住当日额度用完", async () => {
+  const { _internal } = await import("../index.mjs")
+  _internal.resetAstraQuotaState()
+  const auth = { type: "api", key: "openminds-astra-upstream", panelToken: "openminds-astra-upstream-jwt", metadata: { site: "openminds" } }
+  let responseCalls = 0
+  await withFetch(async (url, init) => {
+    const target = new URL(String(url))
+    if (target.pathname === "/v1/responses") {
+      responseCalls++
+      return Response.json({
+        error: {
+          code: "astra_daily_limit",
+          message: "OpenMinds: Astra 供应有限，你的 Astra 余额已用完（累计获得 $34.11，已用 $34.11）。现在可以切换到 gpt-6.1-sol 继续使用。",
+        },
+      }, { status: 403 })
+    }
+    throw new Error(`Unexpected request: ${url}`)
+  }, async () => {
+    const plugin = await OpenMindsPlugin({})
+    const client = await plugin.auth.loader(async () => auth)
+    const send = model => client.fetch(`${openminds.baseUrl}/responses`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model, input: [{ role: "user", content: "hello" }] }),
+    })
+    const first = await send("gpt-6-astra")
+    expect(first.status).toBe(429)
+    const body = await first.json()
+    expect(body.error.code).toBe("astra_daily_limit")
+    expect(body.error.message).toContain("gpt-6-astra")
+    expect(body.error.message).toContain("额度已用完")
+    expect(body.error.message).toMatch(/quota resets at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \(UTC\+0\)/)
+    expect(responseCalls).toBe(1)
+
+    const second = await send("gpt-6-astra")
+    expect(second.status).toBe(429)
+    expect((await second.json()).error.code).toBe("astra_daily_limit")
+    expect(responseCalls).toBe(1)
+    expect(_internal.astraQuotaState().get(auth.key)?.left).toBe(0)
+  })
+  _internal.resetAstraQuotaState()
+})

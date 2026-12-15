@@ -253,9 +253,16 @@ OpenMinds 每日领取（`/custom/claim` 页面背后的接口，直接返回 JS
 
 | 接口 | 返回 |
 | --- | --- |
-| `GET /claim/api/status` | `{ enabled, claimed_today, claimed_amount, available, target_usd, balance }` |
+| `GET /claim/api/status` | `{ enabled, claimed_today, claimed_amount, available, target_usd, balance, astra?: { enabled, earned, used, left, today_used } }` |
 | `POST /claim/api/daily` | `{ amount }` |
 | 未登录/已领取 | HTTP 401 `{ error: "请先登录" }`，或状态里 `claimed_today: true` |
+
+OpenMinds 的 **Astra 余额**独立于普通钱包余额，`/claim/api/status` 的 `astra` 字段给出
+`earned` / `used` / `left`。插件在账号用量卡片显示「Astra 余额」窗口；`left` 用完后，
+当日（到下一个北京时间 0 点）不再路由 `gpt-6-astra` / `gpt-6.3-astra`：请求会直接返回
+模型级 429 `astra_daily_limit`（带模型名和重置时间，不调用上游），或把上游的 403
+`astra_daily_limit` 改写成同样的 429。magpie 只会休息当前账号的该模型，`gpt-6.1-sol`
+仍可正常使用。
 
 JarvisAI 福利签到（`/perks/` 页面背后的接口，同样直接返回 JSON）的返回：
 
@@ -404,14 +411,15 @@ Claude 的 `max` 不套用 GPT 的 `preserveMax`/`xhigh` 规则。
   保留其原有失败结果。错误中没有可用轮数时不猜测上限。
 - 流式请求只预读至首个输出事件，最多等待一秒、检查 64 KiB。开头的明确超限可以重试；
   流已经开始转发后，只更新下一次请求的观察值，保留当前的失败事件，不重放已输出的内容或工具调用。
-- **路由区分**：限轮数供应商（星驰、KEY RUO、OmniAI 的学习通道）与不限轮数供应商
-  （ChatflowsAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI）分开处理。在限轮数
-  供应商上，原文能打包压进预算的长会话照常提前打包发送；打包后仍超预算（含未完成工具
-  调用无法安全打包、关闭 `historyPacking` 直接撞限）时，在调用上游之前就返回零输出 502
-  （错误码 `turn_limit_routed_away`），让 magpie 路由组直接换到不限轮数成员，不再把
-  长历史实际发过去触发 `session_turn_limit_exceeded`。打包重试用完仍被上游轮次拒绝时同样
-  转 502；已输出内容后不转，避免重复文本或工具调用。单供应商直连时这条 502 表现为
-  本次失败，可用 `/new` 新开会话；`routeAwayLongSessions: false` 可关闭此拦截。
+- **轮次上限触发客户端压缩**：在限轮数供应商上，原文能打包压进预算的长会话照常提前打包
+  发送；打包后仍超预算（含未完成工具调用无法安全打包、关闭 `historyPacking` 直接撞限）时，
+  在调用上游之前就返回零输出 409（错误码 `context_length_exceeded`，文案含
+  `context_length_exceeded`），不调用上游。409 不在 magpie 的可重试/上下文溢出状态里，
+  路由组不会把它当成成员失败而换站；Pi / Codex 等客户端据此压缩上下文后重试。打包重试用完
+  仍被上游轮次拒绝时同样转 409；已输出内容后不转，避免重复文本或工具调用。
+  `turnLimitPolicy: "route-away"` 可恢复旧行为（零输出 502 + `turn_limit_routed_away`，
+  让路由组换到不限轮数成员）；`turnLimitPolicy: "passthrough"`（或旧选项
+  `routeAwayLongSessions: false`）则原样透传上游轮次错误。
 
 **用户轮次和模型回复次数是两种限制。** 上游除了按 user 消息数计算的轮次，还会限制一次请求里
 模型已经回复的次数，例如“当前会话模型已回复 105 轮”。后者在一条用户任务内连续调用工具时也会
@@ -591,7 +599,8 @@ Magpie 三项的响应头及对应的用量记录均确认服务商为 `xingchi`
 | `provisionKeys` | `false` | 允许浏览器或网页令牌登录时新建或补绑分组 key；对整个插件包生效。 |
 | `historyPacking` | `true` | 在原会话内合并较早的原文；无需 Codex 钩子。 |
 | `presetTurnLimits` | `true` | 使用站点已知的模型轮数上限提前压缩（星驰 100、KEY RUO 105，均留 5 轮余量）。设为 `false` 后只按上游报错动态学习。 |
-| `routeAwayLongSessions` | `true` | 路由区分：限轮数供应商上打包后仍超预算、或关打包撞限时，零输出 502 让路由组换不限轮数成员。设为 `false` 后恢复原样透传轮次错误。仅影响启用轮次限制的供应商。 |
+| `routeAwayLongSessions` | `true` | 兼容旧开关：默认 `true` 时按下面的 `turnLimitPolicy` 处理；设为 `false` 等价于 `turnLimitPolicy: "passthrough"`（原样透传轮次错误）。仅影响启用轮次限制的供应商。 |
+| `turnLimitPolicy` | `compact` | 限轮数供应商上打包后仍超预算、或关打包撞限时的处理：`compact` 返回零输出 409 + `context_length_exceeded` 让客户端压缩上下文后重试；`route-away` 返回零输出 502 + `turn_limit_routed_away` 让路由组换不限轮数成员；`passthrough` 原样透传上游错误。 |
 | `toolProbe` | `false` | 主动工具能力探测。默认关闭，不会为探测额外发请求；真实请求遇到“只支持 Chat Completions”会记录并沿用。设为 `true` 时对所有站点主动探测。 |
 | `bufferChatflowsStream` | `true` | ChatflowsAI 先读完整个回复再交给 magpie；星驰只对 max 推理档这样做。上游 200 后中断时保持零输出并返回可切换错误；代价是首字延迟到整段完成。关闭后全部恢复边读边转发，但已输出的中断无法再换供应商。 |
 | `codexAutoHandoff` | `false` | 通过下方的 Codex 钩子自动创建续接会话。 |

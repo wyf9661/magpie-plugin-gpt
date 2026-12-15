@@ -1403,6 +1403,33 @@ async function readPanelUsageWindows(input, auth, panelBase, ua, site, providerI
           aside: true,
         })
       }
+      // OpenMinds Astra 余额独立于钱包余额；显示并在用完时标记为模型级额度满。
+      const astra = checkin.data?.astra
+      if (astra && typeof astra === "object") {
+        const key = apiKeyOf(auth)
+        rememberAstraQuota(key, astra)
+        if (site.astraQuota && astra.enabled !== false) {
+          const left = Number(astra.left)
+          const earned = Number(astra.earned)
+          const used = Number(astra.used)
+          if (Number.isFinite(left)) {
+            const exhausted = left <= 0.0001
+            const pct = Number.isFinite(earned) && earned > 0 && Number.isFinite(used)
+              ? Math.min(100, Math.max(0, (used / earned) * 100))
+              : exhausted ? 100 : 0
+            windows.push({
+              name: "Astra 余额",
+              used: exhausted ? 100 : pct,
+              amount: Number.isFinite(used) ? used : 0,
+              limit: Number.isFinite(earned) ? earned : 0,
+              unit: "USD",
+              models: [...site.astraQuota.models],
+              ...(exhausted ? { resetsAt: nextBeijingMidnight() } : {}),
+              display: `剩余 $${Math.max(0, left).toFixed(2)} / $${(Number.isFinite(earned) ? earned : 0).toFixed(2)}（已用 $${(Number.isFinite(used) ? used : 0).toFixed(2)}）`,
+            })
+          }
+        }
+      }
     } else if (mode === "perks") {
       const summary = perksCheckinData(checkin)
       if (summary.enabled) {
@@ -1502,6 +1529,8 @@ export const _internal = {
   ALLOWED_UA_TOKENS,
   UA_PRESETS,
   DEFAULT_UA,
+  resetAstraQuotaState: () => astraQuotaByAccount.clear(),
+  astraQuotaState: () => new Map(astraQuotaByAccount),
 }
 
 // 只缓冲 Responses 的 SSE。Chat Completions 用 [DONE] 结束，现有扫描器
@@ -1530,10 +1559,22 @@ function upstreamFailureResponse(status, message) {
   }, { status })
 }
 
-// 限轮数供应商在长会话上先在上游请求之前拦下，返回 502 零输出：
-// magpie 路由组会把它当成「这个成员失败了」直接换下一个（不限轮数）成员，
-// 不会再把同样的长历史发给限轮数上游去触发 session_turn_limit_exceeded。
-// 直接调单个限轮数供应商时，这条 502 会由上层显示为失败，用户可 /new 新开会话。
+// 限轮数供应商在长会话上先在上游请求之前拦下：
+// - 默认（compact）返回 409 + context_length_exceeded：409 不在 magpie 的
+//   可重试/上下文溢出状态里，路由组不会换站；Pi/Codex 等客户端看到
+//   context_length_exceeded 会压缩上下文后重试。文案避免“上限/余额/额度”
+//   等配额词，防止 magpie 把 409 误判为 failQuota 而换成其他成员的错误。
+// - route-away 保留旧行为：返回 502 让路由组换到不限轮数成员。
+function turnLimitCompactResponse(siteName, detail) {
+  return Response.json({
+    error: {
+      type: "invalid_request_error",
+      code: "context_length_exceeded",
+      message: `context_length_exceeded: ${siteName} 当前会话的模型回复轮次已满，请压缩上下文后重试${detail ? `（${detail}）` : ""}。`,
+    },
+  }, { status: 409 })
+}
+
 function turnLimitRoutedAwayResponse(siteName, detail) {
   return Response.json({
     error: {
@@ -1542,6 +1583,70 @@ function turnLimitRoutedAwayResponse(siteName, detail) {
       message: `${siteName} 会话已达到模型回复轮数上限，为避免长会话报错已跳过本次请求${detail ? `（${detail}）` : ""}，请改用不限轮数的供应商或 /new 新开会话。`,
     },
   }, { status: 502 })
+}
+
+function turnLimitBlockedResponse(siteName, detail, policy) {
+  return policy === "route-away"
+    ? turnLimitRoutedAwayResponse(siteName, detail)
+    : turnLimitCompactResponse(siteName, detail)
+}
+
+// OpenMinds 的 Astra 余额独立于普通钱包余额（/claim/api/status 的 astra 字段）。
+// 用完后当日不再路由 Astra 模型：返回 429 + 模型名 + 重置时间，让 magpie 只把
+// 当前账号的该模型休息到下一个北京零点，gpt-6.1-sol 仍可正常使用。
+const astraQuotaByAccount = new Map()
+
+function isAstraModel(site, model) {
+  if (!site?.astraQuota) return false
+  const id = String(model ?? "").toLowerCase()
+  if (!id) return false
+  const listed = site.astraQuota.models ?? []
+  return listed.some(m => id === String(m).toLowerCase()) || id.includes("astra")
+}
+
+function magpieResetText(iso) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ""
+  const p = n => String(n).padStart(2, "0")
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} (UTC+0)`
+}
+
+function rememberAstraQuota(accountKey, astra) {
+  if (!accountKey || !astra || typeof astra !== "object") return
+  const left = Number(astra.left)
+  if (!Number.isFinite(left)) return
+  const earned = Number(astra.earned)
+  const used = Number(astra.used)
+  astraQuotaByAccount.set(accountKey, {
+    enabled: astra.enabled !== false,
+    left,
+    earned: Number.isFinite(earned) ? earned : 0,
+    used: Number.isFinite(used) ? used : 0,
+    until: left <= 0.0001 ? nextBeijingMidnight() : "",
+  })
+}
+
+function astraQuotaExhausted(accountKey, now = Date.now()) {
+  const state = astraQuotaByAccount.get(accountKey)
+  if (!state || state.enabled === false || state.left > 0.0001 || !state.until) return null
+  return Date.parse(state.until) > now ? state : null
+}
+
+function astraDailyLimitResponse(siteName, model, untilIso) {
+  const names = String(model || "").trim() || "gpt-6-astra gpt-6.3-astra"
+  const reset = magpieResetText(untilIso)
+  const init = { status: 429 }
+  if (reset) {
+    const seconds = Math.max(1, Math.ceil((Date.parse(untilIso) - Date.now()) / 1000))
+    init.headers = { "retry-after": String(seconds) }
+  }
+  return Response.json({
+    error: {
+      type: "rate_limit_error",
+      code: "astra_daily_limit",
+      message: `${siteName} 的 Astra 额度已用完：模型 ${names} 今日不再路由（astra_daily_limit）${reset ? `；quota resets at ${reset}` : ""}。`,
+    },
+  }, init)
 }
 
 // 上游已完整读完，再原样交给 magpie。去掉 content-length/encoding：
@@ -1646,12 +1751,16 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
   const presetTurnLimits = options?.presetTurnLimits !== false
   const presetModelTurns = presetTurnLimits && site.turnLimit?.unit === "model" && isTurnLimit(site.turnLimit.max)
     ? site.turnLimit.max : undefined
-  // 路由区分：conversationLimits 关闭的站点是不限轮数成员，长会话可直接进；
-  // 限轮数成员在长会话上先拦截成零输出 502，让路由组换到不限成员，
-  // 不再把长历史发给限轮数上游触发 session_turn_limit_exceeded。
+  // 限轮数成员在长会话上先拦截：默认 compact 返回 409 + context_length_exceeded，
+  // 让客户端压缩上下文后重试；turnLimitPolicy="route-away" 保留旧的 502 换站，
+  // "passthrough"（或旧选项 routeAwayLongSessions=false）原样透传上游错误。
   // 关闭对话限制的站点（conversationLimits:false）不受此拦截影响。
   const turnLimitedSite = conversationLimits
-  const routeAwayLongSessions = options?.routeAwayLongSessions !== false
+  const turnLimitPolicy = options?.turnLimitPolicy === "route-away"
+    ? "route-away"
+    : options?.turnLimitPolicy === "passthrough" || options?.routeAwayLongSessions === false
+      ? "passthrough"
+      : "compact"
   // 工具能力探测只对账号池会变的星驰默认开启；其他站点直接按支持工具处理，
   // 避免刷新模型清单时向站点发出一批测试请求。可用 toolProbe 强制开关。
   const toolProbeEnabled = options?.toolProbe === true
@@ -2435,13 +2544,13 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
               body = encode(serialized)
               replayable = true
 
-              // 路由区分（限轮数侧）：发往限轮数供应商的长会话在上游调用前就
-              // 零输出拦截成 502，让 magpie 路由组直接换到不限轮数成员；
-              // 不再把长历史实际发过去吃 session_turn_limit_exceeded。
+              // 限轮数供应商的长会话在上游调用前就零输出拦截：默认发
+              // context_length_exceeded 让客户端压缩后重试，route-away 发 502
+              // 让路由组换站；不再把长历史实际发过去吃 session_turn_limit_exceeded。
               // 判定口径：打包后仍超过有效预算（学习值优先预设），或原始历史
               // 模型动作已达预设上限量级。手动 historyPacking 关闭时也拦截，
               // 避免关掉打包后长会话直接撞限。不限轮数站点不进这里。
-              if (turnLimitedSite && routeAwayLongSessions && replayable && !multipart) {
+              if (turnLimitedSite && turnLimitPolicy !== "passthrough" && replayable && !multipart) {
                 try {
                   const packed = JSON.parse(serialized).input
                   const original = JSON.parse(originalText).input
@@ -2459,9 +2568,9 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                     const overUserBudget = isTurnLimit(userBudget) && packedUsers > userBudget
                     if (overBudget || overUserBudget) {
                       const detail = overBudget
-                        ? `已打包 ${packedModels} 个模型动作，仍超过上限 ${modelBudget}`
-                        : `用户轮次 ${packedUsers}，超过上限 ${userBudget}`
-                      return turnLimitRoutedAwayResponse(site.name, detail)
+                        ? `已打包 ${packedModels} 个模型动作，仍超过轮次预算 ${modelBudget}`
+                        : `用户轮次 ${packedUsers}，超过轮次预算 ${userBudget}`
+                      return turnLimitBlockedResponse(site.name, detail, turnLimitPolicy)
                     }
                   }
                 } catch {}
@@ -2500,6 +2609,14 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
             let maxRetried = false
             let streamRetried = false
             for (;;) {
+              // OpenMinds Astra 额度用完后当日不再路由：用缓存的 usage 读数
+              // 直接给出模型级 429，让 magpie 只休息该模型，不请求上游。
+              if (site.astraQuota && isAstraModel(site, requestModel)) {
+                const exhausted = astraQuotaExhausted(currentKey)
+                if (exhausted) {
+                  return astraDailyLimitResponse(site.name, requestModel, exhausted.until)
+                }
+              }
               const sentHistory = scope ? JSON.parse(serialized).input : undefined
               const sentModels = countResponsesModelTurns(sentHistory)
               const rememberFeedback = async feedback => {
@@ -2548,6 +2665,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
               let feedback = inspected.feedback
               let clientNotAllowed = inspected.errorCode === "client_not_allowed"
               let errorText = String(inspected.errorText ?? "")
+              let errorCode = String(inspected.errorCode ?? "")
               let outputStarted = buffered?.started === true
               if (!inspected.buffered && replayable && feedback === undefined &&
                   !res.headers.get("content-type")?.includes("text/event-stream") &&
@@ -2558,7 +2676,8 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                 let error
                 try { error = JSON.parse(peek) } catch {}
                 if (!res.ok || error?.status !== "completed") feedback = parseTurnFeedback(error)
-                errorText ||= String(error?.error?.message ?? error?.message ?? peek ?? "").slice(0, 500)
+                errorCode ||= String(error?.error?.code ?? error?.code ?? error?.response?.error?.code ?? "")
+                errorText ||= String(error?.error?.message ?? error?.message ?? error?.response?.error?.message ?? peek ?? "").slice(0, 500)
                 const output = error?.response?.output ?? error?.output
                 outputStarted = Array.isArray(output) && output.length > 0
               }
@@ -2568,6 +2687,16 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                   /only supports chat completions|does not support (tool|function)|tool[_ ]?call[s]? (is |are )?not (supported|available)|tools? (is |are )?not (supported|available|allowed)/i.test(errorText)) {
                 await toolProbeStore.set(baseUrl, requestCredential, requestModel, false)
                 await toolProbeStore.flush()
+              }
+              // OpenMinds Astra 额度用完：改写成模型级 429（带模型名和北京零点
+              // 重置时间），magpie 只休息当前账号的该模型，并换下一个成员。
+              if (!outputStarted && site.astraQuota && isAstraModel(site, requestModel) &&
+                  (errorCode.toLowerCase() === "astra_daily_limit" ||
+                   /astra_daily_limit|Astra\s*(?:供应有限|余额已用完)|Astra.*balance is used up/i.test(errorText))) {
+                if (res.body) await res.body.cancel().catch(() => {})
+                const until = nextBeijingMidnight()
+                rememberAstraQuota(currentKey, { enabled: true, left: 0 })
+                return astraDailyLimitResponse(site.name, requestModel, until)
               }
               // 缓冲流在零输出时中断：先在同一个账号上重试一次，别让 magpie
               // 把这次瞬时中断记成 502 并让账号休息。缓冲区里没有发出的内容，
@@ -2602,13 +2731,13 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
               }
               if (scope && feedback !== undefined) {
                 await rememberFeedback(feedback)
-                // 路由区分（限轮数侧）：打包重试没有成功、或打包已关闭时，
-                // 上游的轮次拒绝不原样抛 400——转成零输出 502，
-                // 路由组会换到不限轮数成员，而不是把轮次错误打到当前会话上。
-                if (turnLimitedSite && routeAwayLongSessions && !turnRetried && !outputStarted &&
+                // 打包重试没有成功、或打包已关闭时，上游的轮次拒绝不原样抛 400：
+                // 默认转成 context_length_exceeded 让客户端压缩后重试；
+                // route-away 才转 502 让路由组换到不限轮数成员。
+                if (turnLimitedSite && turnLimitPolicy !== "passthrough" && !turnRetried && !outputStarted &&
                     !historyPacking) {
                   if (res.body) await res.body.cancel().catch(() => {})
-                  return turnLimitRoutedAwayResponse(site.name, "上游已拒绝本次会话的轮次")
+                  return turnLimitBlockedResponse(site.name, "上游已拒绝本次会话的轮次", turnLimitPolicy)
                 }
                 if (historyPacking && !turnRetried && !outputStarted) {
                   const limits = await packingOptions()
@@ -2627,10 +2756,10 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                   }
                 }
                 // 打包重试已用完（或打包后仍超预算）且仍被上游以轮次拒绝：
-                // 转成零输出 502，让路由组换到不限轮数成员。
-                if (turnLimitedSite && routeAwayLongSessions && !outputStarted) {
+                // 默认转成 context_length_exceeded；route-away 才转 502 换站。
+                if (turnLimitedSite && turnLimitPolicy !== "passthrough" && !outputStarted) {
                   if (res.body) await res.body.cancel().catch(() => {})
-                  return turnLimitRoutedAwayResponse(site.name, "上游已拒绝本次会话的轮次，打包后仍无法继续")
+                  return turnLimitBlockedResponse(site.name, "上游已拒绝本次会话的轮次，打包后仍无法继续", turnLimitPolicy)
                 }
               }
               return res

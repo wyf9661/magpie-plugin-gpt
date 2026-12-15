@@ -310,8 +310,9 @@ test.each([true, false])("loader 发送请求时遵守 historyPacking=%s", async
       body: JSON.stringify({ input, model: "gpt-6.1-sol" }),
     })
     expect(sent.input.filter(item => item.role === "user").length).toBe(historyPacking ? 16 : 21)
-    // 关打包撞限时按路由区分转 502 零输出（routeAwayLongSessions 默认开）。
-    expect(response.status).toBe(historyPacking ? 200 : 502)
+    // 关打包撞限时默认转 409 + context_length_exceeded，让客户端压缩后重试。
+    expect(response.status).toBe(historyPacking ? 200 : 409)
+    if (!historyPacking) expect((await response.json()).error.code).toBe("context_length_exceeded")
     expect(calls).toBe(historyPacking ? 2 : 1)
     if (historyPacking) expect([...archivedItems(sent.input), ...sent.input.slice(1)]).toEqual(input)
     else expect(sent.input).toEqual(input)

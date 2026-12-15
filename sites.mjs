@@ -119,6 +119,8 @@ export const SITES = Object.freeze({
     autoCheckin: true,
     conversationLimits: false,
     panelUsageAuthoritative: true,
+    // OpenMinds 的 Astra 余额独立于钱包余额；用完后当日不再路由这两个模型。
+    astraQuota: Object.freeze({ models: ["gpt-6-astra", "gpt-6.3-astra"] }),
   }),
   agi: Object.freeze({
     id: "agi",

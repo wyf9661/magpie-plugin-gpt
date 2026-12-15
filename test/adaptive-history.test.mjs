@@ -169,7 +169,7 @@ test("模型预算到期后恢复原生历史，成功请求不永久锁住较�
   })
 })
 
-test("结构化模型上限可合并全部已完成模型历史，关闭合并时零输出转走不重试", async () => {
+test("结构化模型上限可合并全部已完成模型历史，关闭合并时返回压缩信号不重试", async () => {
   const input = toolConversation(5)
   for (const enabled of [true, false]) {
     const sent = []
@@ -180,9 +180,9 @@ test("结构化模型上限可合并全部已完成模型历史，关闭合并�
       }, { status: 400 }) : Response.json({ status: "completed", output: [] })
     }, async () => {
       const response = await send(await loader({ historyPacking: enabled }), input)
-      // 关闭打包时上游轮次拒绝转 502 零输出，让路由组换不限轮数成员。
-      expect(response.status).toBe(enabled ? 200 : 502)
-      if (!enabled) expect((await response.json()).error.code).toBe("turn_limit_routed_away")
+      // 关闭打包时上游轮次拒绝转 409 + context_length_exceeded，让客户端压缩后重试。
+      expect(response.status).toBe(enabled ? 200 : 409)
+      if (!enabled) expect((await response.json()).error.code).toBe("context_length_exceeded")
       expect(sent).toHaveLength(enabled ? 2 : 1)
       if (enabled) expect(reconstruct(sent[1])).toEqual(input)
       else expect(sent[0]).toEqual(input)
@@ -292,11 +292,11 @@ test("连续变化只重试一次，但第二次错误仍会更新下一次请�
     return userCount(body.input) > 10 ? exceeded(10) : Response.json({ output: [] })
   }, async () => {
     const client = await loader()
-    // 第二次拒绝已用完打包重试机会，转 502 零输出供路由组换成员；
+    // 第二次拒绝已用完打包重试机会，转 409 压缩信号供客户端压缩；
     // 更紧的上限 10 已被记住，下一条请求仍按 10 打包直接成功。
     const first = await send(client, 21)
-    expect(first.status).toBe(502)
-    expect((await first.json()).error.code).toBe("turn_limit_routed_away")
+    expect(first.status).toBe(409)
+    expect((await first.json()).error.code).toBe("context_length_exceeded")
     expect(sent).toEqual([21, 16])
     expect((await send(client, 21)).status).toBe(200)
     expect(sent).toEqual([21, 16, 6])
@@ -312,22 +312,22 @@ test("无法安全减少轮数及上限为 1 时保持原文，不重复发送�
     expect(body.input).toEqual(input)
     return exceeded(20)
   }, async () => {
-    // 无法打包时不重复发送；上游轮次拒绝转 502 零输出供路由组换成员。
+    // 无法打包时不重复发送；上游轮次拒绝转 409 压缩信号供客户端压缩。
     const response = await send(await loader(), input)
-    expect(response.status).toBe(502)
-    expect((await response.json()).error.code).toBe("turn_limit_routed_away")
+    expect(response.status).toBe(409)
+    expect((await response.json()).error.code).toBe("context_length_exceeded")
     expect(calls).toBe(1)
   })
   calls = 0
   await withFetch(() => { calls++; return exceeded(1) }, async () => {
     const response = await send(await loader(), 2)
-    expect(response.status).toBe(502)
-    expect((await response.json()).error.code).toBe("turn_limit_routed_away")
+    expect(response.status).toBe(409)
+    expect((await response.json()).error.code).toBe("context_length_exceeded")
     expect(calls).toBe(1)
   })
 })
 
-test("路由区分：已知上限且无法打包压进预算时发送前零输出拦截，不调上游", async () => {
+test("已知上限且无法打包压进预算时发送前返回压缩信号，不调上游", async () => {
   await withDirectory(async directory => {
     const scope = turnLimitScope(base, auth.key, model)
     await createTurnLimitCache(directory).remember(scope, 20)
@@ -336,12 +336,24 @@ test("路由区分：已知上限且无法打包压进预算时发送前零输�
     let calls = 0
     await withFetch(() => { calls++; return Response.json({ output: [] }) }, async () => {
       const response = await send(await loader({}, auth, directory), input)
-      expect(response.status).toBe(502)
+      expect(response.status).toBe(409)
       const body = await response.json()
-      expect(body.error.code).toBe("turn_limit_routed_away")
-      expect(body.error.message).toContain("不限轮数")
+      expect(body.error.code).toBe("context_length_exceeded")
+      expect(body.error.message).toContain("压缩上下文")
+      expect(body.error.message).not.toContain("上限")
       expect(calls).toBe(0)
     })
+  })
+})
+
+test("turnLimitPolicy=route-away 保留 502 换站行为", async () => {
+  let calls = 0
+  await withFetch(() => { calls++; return exceeded(20) }, async () => {
+    const client = await loader({ historyPacking: false, turnLimitPolicy: "route-away" })
+    const response = await send(client, 21)
+    expect(response.status).toBe(502)
+    expect((await response.json()).error.code).toBe("turn_limit_routed_away")
+    expect(calls).toBe(1)
   })
 })
 
