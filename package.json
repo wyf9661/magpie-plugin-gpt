@@ -1,7 +1,7 @@
 {
   "name": "magpie-plugin-xingchi",
   "version": "0.12.10",
-  "description": "magpie provider plugin: 星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI、KEY RUO、JarvisAI 编程网关，支持登录、额度与每日签到",
+  "description": "GPT公益站插件：星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI、KEY RUO、JarvisAI 多站点编程网关，支持登录、额度与每日签到",
   "type": "module",
   "main": "./index.mjs",
   "files": [
@@ -39,18 +39,18 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kaipol/magpie-plugin-xingchi.git"
+    "url": "git+https://github.com/wyf9661/magpie-plugin-xingchi.git"
   },
   "bugs": {
-    "url": "https://github.com/kaipol/magpie-plugin-xingchi/issues"
+    "url": "https://github.com/wyf9661/magpie-plugin-xingchi/issues"
   },
-  "homepage": "https://github.com/kaipol/magpie-plugin-xingchi#readme",
+  "homepage": "https://github.com/wyf9661/magpie-plugin-xingchi#readme",
   "magpie": {
-    "icon": "https://raw.githubusercontent.com/kaipol/magpie-plugin-xingchi/main/icon.svg",
-    "name": "Xingchi / ChatflowsAI / OmniAI / Apifuli / Apikey Casa / 轻享AI / OpenMinds / AGI / KEY RUO / JarvisAI",
+    "icon": "https://raw.githubusercontent.com/wyf9661/magpie-plugin-xingchi/main/icon.svg",
+    "name": "GPT公益站插件",
     "summary": {
-      "en": "Xingchi, ChatflowsAI, OmniAI, Apifuli, Apikey Casa, 轻享AI, OpenMinds, AGI, KEY RUO and JarvisAI coding gateways: browser sign-in, multiple accounts, quota windows, daily check-in and failover-friendly ChatflowsAI streaming.",
-      "zh": "星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI、KEY RUO 与 JarvisAI 编程网关：浏览器登录、多账号、额度窗口、每日签到，以及 ChatflowsAI 可切换的整段流。"
+      "en": "GPT public-benefit gateways plugin: Xingchi, ChatflowsAI, OmniAI, Apifuli, Apikey Casa, 轻享AI, OpenMinds, AGI, KEY RUO and JarvisAI coding gateways with browser sign-in, multiple accounts, quota windows, daily check-in and failover-friendly streaming.",
+      "zh": "GPT 公益站多站点插件：星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI、KEY RUO 与 JarvisAI 编程网关，支持浏览器登录、多账号、额度窗口、每日签到与流式失败切换。"
     },
     "maxConcurrency": 4,
     "options": {

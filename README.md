@@ -1,6 +1,8 @@
-# magpie-plugin-xingchi
+# GPT公益站插件
 
 星驰、ChatflowsAI、OmniAI、Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI、KEY RUO 与 JarvisAI 编程网关的 magpie / OpenCode 供应商插件。
+
+> 本仓库为独立维护的 GPT 公益站多站点插件（已脱离上游 fork 网络）；包名 `magpie-plugin-xingchi` 保留以兼容现有 Magpie 安装与自动更新。
 
 | 站点 | API 网关 | 账号面板 |
 | --- | --- | --- |
@@ -25,7 +27,7 @@ Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI 与 JarvisAI 关闭轮次学�
 ## 安装
 
 ```sh
-magpie plugin add kaipol/magpie-plugin-xingchi      # 从 GitHub 装
+magpie plugin add wyf9661/magpie-plugin-xingchi    # 从 GitHub 装
 magpie plugin login xingchi                        # 或 chatflowsai / omniai / apifuli / apikey-casa / qingxiang / openminds / agi / keyruo / jarvisai
 magpie provider test xingchi                       # 冒烟
 magpie quota                                       # 看额度
@@ -343,7 +345,7 @@ magpie plugin options magpie-plugin-xingchi '{"userAgent":"claude-cli/2.1.327 (e
 | 预设 | 实际发送的 UA |
 | --- | --- |
 | `codex` | `codex_cli_rs/0.177.4 (Linux; x86_64)` |
-| `opencode` | `opencode/1.19.6` |
+| `opencode` | `opencode/2.5.0` |
 | `claude` | `claude-cli/2.1.327 (external, cli)` |
 | `cline` | `Cline/3.0.74` |
 | `cursor` | `Cursor/1.0.3` |
@@ -360,7 +362,8 @@ magpie plugin options magpie-plugin-xingchi '{"userAgent":"claude-cli/2.1.327 (e
   `claude-cli/2.1.327 (external, cli)`），网关看到的仍是真实客户端；
   但在默认 Codex 身份的三个站点，OpenCode 低于 2.4 时会改用站点默认身份，显式 `userAgent` 覆盖仍优先；
 - 否则使用该站点的默认身份：Xingchi、KEY RUO 和 OmniAI 为
-  `codex_cli_rs/0.177.4 (Linux; x86_64)`，其他站点为 `opencode/1.19.6`；
+  `codex_cli_rs/0.177.4 (Linux; x86_64)`，其他站点为 `opencode/2.5.0`；
+- `gpt-6.3-astra` 请求固定使用 Codex 身份 `codex_cli_rs/0.177.4 (Linux; x86_64)`；
 - 若选中的 UA 被网关 403／`client_not_allowed` 拒绝，插件在请求可重放且没有已生成输出时，
   使用该站点的默认身份最多重试一次。
 

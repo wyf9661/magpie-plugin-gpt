@@ -37,6 +37,8 @@ const {
   ensureGroupKeys,
   UA_PRESETS,
   DEFAULT_UA,
+  requiresCodexClient,
+  requestUserAgent,
 } = _internal
 
 test("uaToken 只取斜杠前的客户端名", () => {
@@ -50,7 +52,7 @@ test("uaToken 只取斜杠前的客户端名", () => {
 test("默认身份保持 OpenCode，白名单内的 UA 仍予保留", () => {
   expect(pickUserAgent("claude-cli/2.0.0")).toBe("claude-cli/2.0.0")
   expect(pickUserAgent("cursor/1.0")).toBe("cursor/1.0")
-  expect(DEFAULT_UA).toBe("opencode/1.19.6")
+  expect(DEFAULT_UA).toBe("opencode/2.5.0")
   expect(pickUserAgent("Bun/1.4.2")).toBe(DEFAULT_UA)
   expect(pickUserAgent(null)).toBe(DEFAULT_UA)
 })
@@ -69,6 +71,16 @@ test("Codex 默认站点会替换旧 OpenCode，但保留新版本和显式覆�
     expect(pickUserAgent(ua, null, UA_PRESETS.codex)).toBe(ua)
   }
   expect(pickUserAgent("opencode/1.19.6", UA_PRESETS.opencode, UA_PRESETS.codex)).toBe(UA_PRESETS.opencode)
+  expect(UA_PRESETS.opencode).toBe("opencode/2.5.0")
+})
+
+test("gpt-6.3-astra 固定使用 Codex 客户端身份", () => {
+  expect(requiresCodexClient("gpt-6.3-astra")).toBe(true)
+  expect(requiresCodexClient("xingchi/gpt-6.3-astra")).toBe(true)
+  expect(requiresCodexClient("gpt-6.3-astra-g5")).toBe(true)
+  expect(requiresCodexClient("gpt-6.1-sol")).toBe(false)
+  expect(requestUserAgent("gpt-6.3-astra", "opencode/2.5.0", "opencode", UA_PRESETS.opencode)).toBe(UA_PRESETS.codex)
+  expect(requestUserAgent("gpt-6.1-sol", "opencode/2.5.0", null, UA_PRESETS.opencode)).toBe("opencode/2.5.0")
 })
 
 test("已验证站点使用各自默认 UA，其他站点保持 OpenCode 默认", async () => {

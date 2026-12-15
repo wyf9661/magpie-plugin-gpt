@@ -63,7 +63,7 @@ const ALLOWED_UA_TOKENS = new Set([
 // 真实客户端的 User-Agent 预设。供 options.userAgent 选择，也供站点默认回退使用。
 const UA_PRESETS = {
   codex: "codex_cli_rs/0.177.4 (Linux; x86_64)",
-  opencode: "opencode/1.19.6",
+  opencode: "opencode/2.5.0",
   claude: "claude-cli/2.1.327 (external, cli)",
   cline: "Cline/3.0.74",
   cursor: "Cursor/1.0.3",
@@ -75,6 +75,7 @@ const UA_PRESETS = {
 
 const DEFAULT_UA_KEY = "opencode"
 const DEFAULT_UA = UA_PRESETS[DEFAULT_UA_KEY]
+const CODEX_CLIENT_MODELS = new Set(["gpt-6.3-astra"])
 
 // 文本模型的静态兜底清单（网关另有 gpt-image-* 图片模型，其生图接口对本账号未开通，故不暴露）。
 // context/output 取上游模型目录（https://models.dev/api.json，2026-11-20）中的总上下文/输出值。
@@ -869,6 +870,16 @@ function pickUserAgent(current, override, fallback = DEFAULT_UA) {
   return fallback
 }
 
+// gpt-6.3-astra 在星驰上需要 Codex CLI 身份（与 UA 白名单无关的单独门槛）。
+function requiresCodexClient(model) {
+  const id = String(model ?? "").trim().replace(/^xingchi\//i, "").replace(GROUP_MARK, "").toLowerCase()
+  return CODEX_CLIENT_MODELS.has(id)
+}
+
+function requestUserAgent(model, current, override, fallback = DEFAULT_UA) {
+  return requiresCodexClient(model) ? UA_PRESETS.codex : pickUserAgent(current, override, fallback)
+}
+
 function itemText(item) {
   const content = item?.content
   if (typeof content === "string") return content
@@ -1529,6 +1540,8 @@ export const _internal = {
   ALLOWED_UA_TOKENS,
   UA_PRESETS,
   DEFAULT_UA,
+  requiresCodexClient,
+  requestUserAgent,
   resetAstraQuotaState: () => astraQuotaByAccount.clear(),
   astraQuotaState: () => new Map(astraQuotaByAccount),
 }
@@ -2582,7 +2595,7 @@ function createSitePlugin(input, options, site, turnLimits, providerId = site.id
                 (sentKey === currentKey || sentKey === key) && !routedGroupKey) {
               return primaryKeyUnavailableResponse(site, Object.keys(routing.groupKeys ?? {}).length > 0)
             }
-            if (!claudeRequest) headers.set("user-agent", pickUserAgent(headers.get("user-agent"), userAgent, defaultUserAgent))
+            if (!claudeRequest) headers.set("user-agent", requestUserAgent(requestModel, headers.get("user-agent"), userAgent, defaultUserAgent))
             // fetch 不会像 Authorization 一样自动从跨域重定向移除 x-api-key。
             const redirect = headers.has("x-api-key") ? "manual" : init?.redirect
 
