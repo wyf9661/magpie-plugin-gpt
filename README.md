@@ -27,7 +27,7 @@ Apifuli、Apikey Casa、轻享AI、OpenMinds、AGI 与 JarvisAI 关闭轮次学�
 ## 安装
 
 ```sh
-magpie plugin add wyf9661/magpie-plugin-xingchi    # 从 GitHub 装
+magpie plugin add wyf9661/magpie-plugin-gpt      # 从 GitHub 装
 magpie plugin login xingchi                        # 或 chatflowsai / omniai / apifuli / apikey-casa / qingxiang / openminds / agi / keyruo / jarvisai
 magpie provider test xingchi                       # 冒烟
 magpie quota                                       # 看额度
@@ -36,7 +36,7 @@ magpie quota                                       # 看额度
 也可以把仓库克隆下来就地加载：
 
 ```sh
-magpie plugin add ./magpie-plugin-xingchi
+magpie plugin add ./magpie-plugin-gpt
 ```
 
 插件向 Magpie 提供十个**独立供应商**，分别登录、分别保存账号：
